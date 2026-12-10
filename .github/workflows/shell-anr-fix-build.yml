@@ -1,0 +1,15 @@
+name: Build Shell ANR Fix
+
+on:
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: Flavor
+        required: false
+        default: api101
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo workflow-registry-alive
