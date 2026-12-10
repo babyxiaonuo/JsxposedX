@@ -1,0 +1,93 @@
+name: Build Shell ANR Fix (signed)
+
+on:
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: '3.41.9'
+  JAVA_VERSION: '17'
+  ANDROID_TARGET_PLATFORMS: 'android-arm,android-arm64'
+
+jobs:
+  build:
+    name: Android api101 release (self-signed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Strip Aliyun maven mirrors
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in android/build.gradle.kts android/settings.gradle.kts; do
+            [[ -f "$file" ]] || continue
+            perl -0pi -e 's/\n\s*maven\s*\{\s*url\s*=\s*uri\(\s*"https:\/\/maven\.aliyun\.com\/[^"]*"\s*\)\s*\}//g' "$file"
+            echo "Stripped aliyun mirrors from $file"
+          done
+          if grep -rn "aliyun" android/build.gradle.kts android/settings.gradle.kts; then
+            echo "::error::Aliyun references still present after strip"
+            exit 1
+          fi
+
+      - name: Setup JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install CMake 3.22.1
+        run: sdkmanager --install "cmake;3.22.1"
+
+      - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: Pigeon codegen
+        run: ./.buildScript/pigen_watch.sh --once
+
+      - name: Generate release keystore (CI local, self-signed)
+        run: |
+          set -euo pipefail
+          keytool -genkey -v -keystore android/jsxposed.jks -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias jsxposed -storepass android -keypass android -dname "CN=JsxposedX"
+          printf 'storePassword=android\nkeyPassword=android\nkeyAlias=jsxposed\nstoreFile=jsxposed.jks\n' > android/key.properties
+          echo "keystore + key.properties generated"
+          ls -l android/jsxposed.jks android/key.properties
+
+      - name: Build APK (api101 / release)
+        run: |
+          flutter build apk \
+            --flavor api101 \
+            --release \
+            --target-platform ${{ env.ANDROID_TARGET_PLATFORMS }}
+
+      - name: Show APK outputs
+        run: ls -lh build/app/outputs/flutter-apk/
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-api101-release-signed
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Stop Gradle daemon
+        if: always()
+        run: (cd android && bash ./gradlew --stop) || true
