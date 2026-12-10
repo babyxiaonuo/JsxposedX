@@ -18,7 +18,7 @@ class ShellExecToolHandler implements AiChatToolHandler {
   }) async {
     final command = call.getString('command');
     final useSu = call.getBool('useSu');
-    final timeout = call.getInt('timeoutSeconds', 15);
+    final timeout = call.getInt('timeoutSeconds', 5);
 
     if (command.isEmpty) {
       throw ArgumentError('command 不能为空 / command is required');
@@ -28,7 +28,10 @@ class ShellExecToolHandler implements AiChatToolHandler {
     final result = await native.executeShell(
       command,
       useSu,
-      timeout.clamp(1, 60),
+      // ANR 修复：Android 输入分发超时阈值为 8 秒。
+      // 原实现 clamp(1, 60) 允许单条命令阻塞 60 秒，一旦落在主线程
+      // 必然触发 ANR。这里收紧到 5 秒，留 3 秒余量给 UI 事件。
+      timeout.clamp(1, 5),
     );
 
     final buf = StringBuffer();
